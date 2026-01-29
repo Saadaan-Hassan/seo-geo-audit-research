@@ -1,0 +1,20 @@
+# Scraping & Content Extraction
+httpx
+beautifulsoup4
+lxml
+trafilatura
+advertools
+
+# Configuration & Utilities
+python-dotenv
+pydantic-settings
+jinja2
+
+# Research & Visualization Tools
+ipykernel
+pandas
+matplotlib
+plotly
+notebook
+itables
+nest-asyncio
