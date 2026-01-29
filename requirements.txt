@@ -4,6 +4,8 @@ beautifulsoup4
 lxml
 trafilatura
 advertools
+playwright
+playwright-stealth
 
 # Configuration & Utilities
 python-dotenv
