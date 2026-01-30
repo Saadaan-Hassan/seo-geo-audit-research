@@ -12,6 +12,7 @@ from playwright_stealth import Stealth
 from bs4 import BeautifulSoup
 import trafilatura
 import httpx
+import random
 from itables import show
 from dotenv import load_dotenv
 
@@ -41,58 +42,177 @@ class PlaywrightCrawlerAsync:
 
     async def run(self, start_url: str):
         async with async_playwright() as p:
-            browser = await p.chromium.launch(headless=True)
+            logger.info("[SETUP] Launching Chromium browser...")
+            # Launch with more realistic setup
+            browser = await p.chromium.launch(
+                headless=True,
+                args=[
+                    "--disable-blink-features=AutomationControlled",
+                    "--no-sandbox",
+                    "--disable-infobars",
+                ],
+            )
+            # Randomize viewport slightly
+            width = 1920 + random.randint(-100, 100)
+            height = 1080 + random.randint(-100, 100)
+            logger.info(
+                f"[SETUP] Creating browser context with viewport {width}x{height}"
+            )
+
             context = await browser.new_context(
                 user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36",
-                viewport={"width": 1920, "height": 1080},
+                viewport={"width": width, "height": height},
+                java_script_enabled=True,
+                extra_http_headers={
+                    "Accept-Language": "en-US,en;q=0.9",
+                    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
+                    "Sec-Fetch-Site": "none",
+                    "Sec-Fetch-Mode": "navigate",
+                    "Sec-Fetch-User": "?1",
+                    "Sec-Fetch-Dest": "document",
+                },
             )
 
             page = await context.new_page()
             stealth = Stealth()
+            logger.info("[SETUP] Applying stealth evasions to page...")
             await stealth.apply_stealth_async(page)
 
-            logger.info(f"[INIT] Pinging {start_url}...")
+            # Diverse referers
+            referers = [
+                "https://www.google.com/",
+                "https://www.bing.com/",
+                "https://duckduckgo.com/",
+            ]
+            target_referer = random.choice(referers)
+            logger.info(f"[INIT] Accessing {start_url} via {target_referer}")
+
             try:
-                await page.goto(start_url, wait_until="domcontentloaded", timeout=60000)
+                # Set a referer before navigation
+                await page.set_extra_http_headers({"Referer": target_referer})
+
+                # Slow down the initial visit
+                initial_wait = random.uniform(2.0, 5.0)
+                logger.info(
+                    f"[STEALTH] Pausing for {initial_wait:.2f}s before navigation..."
+                )
+                await asyncio.sleep(initial_wait)
+
+                logger.info(f"[NAV] Navigating to {start_url}...")
+                res = await page.goto(
+                    start_url, wait_until="domcontentloaded", timeout=90000
+                )
+
+                # Jitter mouse a bit
+                logger.info("[STEALTH] Performing mouse jitter maneuvers...")
+                for _ in range(3):
+                    await page.mouse.move(
+                        random.randint(0, 500), random.randint(0, 500)
+                    )
+                    await asyncio.sleep(random.uniform(0.1, 0.4))
+
+                title = await page.title()
+                status = res.status if res else "None"
+                logger.info(f"[SCAN] Current Page - Status: {status} | Title: {title}")
+
+                # Block Detection
+                block_signs = [
+                    "Access Denied",
+                    "Just a moment",
+                    "Pardon Our Interruption",
+                    "Security Check",
+                ]
+                if any(sign in title for sign in block_signs) or (
+                    res and res.status == 403
+                ):
+                    logger.warning(
+                        f"[BLOCK] Blocked at {start_url}. Capturing diagnostic data."
+                    )
+                    screenshot_path = os.path.join(
+                        os.path.dirname(os.path.abspath(__file__)),
+                        "block_diagnostic.png",
+                    )
+                    await page.screenshot(path=screenshot_path)
+                    logger.info(f"[DIAG] Screenshot saved to {screenshot_path}")
+
+                    # Try one retry after a long pause and scroll
+                    retry_wait = 10.0
+                    logger.info(
+                        f"[RETRY] Cooling down for {retry_wait}s before attempt 2..."
+                    )
+                    await asyncio.sleep(retry_wait)
+
+                    logger.info("[RETRY] Scrolling to simulate human interaction...")
+                    await page.evaluate("window.scrollBy(0, 100)")
+
+                    logger.info(f"[RETRY] Re-navigating to {start_url}...")
+                    res = await page.goto(
+                        start_url, wait_until="networkidle", timeout=60000
+                    )
+                    title = await page.title()
+                    logger.info(
+                        f"[RETRY SCAN] Status: {res.status if res else 'None'} | Title: {title}"
+                    )
+
+                # If still blocked, exit gracefully but log it
+                if any(sign in title for sign in block_signs):
+                    logger.error(
+                        "[BLOCK] Persistent block detected. Crawl results may be limited."
+                    )
+
+                post_nav_wait = random.uniform(3.0, 7.0)
+                logger.info(
+                    f"[STEALTH] Pausing for {post_nav_wait:.2f}s post-navigation..."
+                )
+                await asyncio.sleep(post_nav_wait)
+
+                logger.info("[STEALTH] Performing smooth scroll to bottom context...")
+                await page.evaluate("window.scrollTo({top: 500, behavior: 'smooth'})")
+                await asyncio.sleep(random.uniform(2.0, 4.0))
+
                 final_url = page.url
                 parsed = urlparse(final_url)
                 self.preferred_netloc = parsed.netloc
                 self.protocol_consistent = parsed.scheme == "https"
 
-                # Robots check via browser fetch
-                robots_url = f"{parsed.scheme}://{parsed.netloc}/robots.txt"
-                try:
-                    robots_res = await page.evaluate(
-                        "async (url) => { try { const r = await fetch(url); return r.ok ? await r.text() : ''; } catch { return ''; } }",
-                        robots_url,
-                    )
-                    if robots_res:
-                        self.robots_content = robots_res
-                except:
-                    pass
-
                 self.queue.append((final_url, 0))
             except Exception as e:
-                logger.error(f"[INIT] Ping failed: {e}")
+                logger.error(f"[INIT] Critical navigation error: {e}")
                 await browser.close()
                 return self
 
+            # Crawl loop with high latency
             while self.queue and len(self.visited_urls) < self.page_limit:
                 url, depth = self.queue.pop(0)
                 if url in self.visited_urls:
                     continue
 
-                logger.info(f"[CRAWL] Accessing {url}...")
+                # Random delay between pages
+                delay = random.uniform(5.0, 12.0)
+                logger.info(
+                    f"[CRAWL] Deep Scan: Waiting {delay:.2f}s before accessing {url}..."
+                )
+                await asyncio.sleep(delay)
+
                 try:
+                    logger.info(f"[NAV] Accessing internal link: {url}")
                     res = await page.goto(url, wait_until="networkidle", timeout=60000)
-                    if res.status == 200:
+                    if res and res.status == 200:
+                        logger.info(
+                            f"[SCAN] Successfully loaded {url}. Processing content..."
+                        )
                         html = await page.content()
                         await self.process_page(url, html, res.status)
                         await self.extract_links(html, url, depth)
                         self.visited_urls.add(url)
+                    else:
+                        logger.warning(
+                            f"[SCAN] Failed to load {url} - Status: {res.status if res else 'Unknown'}"
+                        )
                 except Exception as e:
                     logger.error(f"[CRAWL] Error for {url}: {e}")
 
+            logger.info("[FINISH] Closing browser and context.")
             await browser.close()
         return self
 
@@ -238,7 +358,7 @@ class FullAuditAnalyzerBrowser:
 
 
 async def main():
-    target = "https://brilliant-ai.co.uk"
+    target = "https://wikipedia.org"
     api_key = os.getenv("PSI_API_KEY")
 
     crawler = PlaywrightCrawlerAsync(page_limit=2)
